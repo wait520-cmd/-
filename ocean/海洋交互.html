@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Ocean Horizon - 海洋地平线</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #02040c; font-family: 'Georgia', serif; user-select: none; }
+        #canvas-container { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
+        #fireworks-canvas { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none; }
+
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 5; pointer-events: none;
+            display: flex; flex-direction: column; align-items: center;
+            padding-top: 5vh; box-sizing: border-box;
+            transition: opacity 1s;
+        }
+        h1 {
+            color: #e0f0ff; font-size: min(7vw, 48px); margin: 0; font-weight: 400;
+            letter-spacing: 8px;
+            text-shadow: 0 0 60px rgba(100, 180, 255, 0.7), 0 0 120px rgba(255, 180, 100, 0.3);
+            font-family: 'Georgia', serif;
+            opacity: 0.9; text-align: center; padding: 0 20px;
+        }
+        .time-indicator {
+            color: rgba(255,255,255,0.6); font-size: 12px; letter-spacing: 3px; margin-top: 8px;
+            text-transform: uppercase;
+        }
+        .ui-hidden { opacity: 0; pointer-events: none !important; transition: opacity 0.5s ease; }
+
+        .fullscreen-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(2, 6, 20, 0.95); z-index: 100;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: #aaccff; transition: opacity 0.8s ease;
+            backdrop-filter: blur(10px);
+        }
+        .setup-container {
+            width: 90%; max-width: 400px; padding: 30px;
+            border: 1px solid rgba(100, 180, 255, 0.3);
+            background: rgba(10, 20, 50, 0.6); border-radius: 12px;
+            text-align: center; box-shadow: 0 0 60px rgba(0,0,0,0.5);
+        }
+        .setup-group { margin-bottom: 20px; text-align: left; }
+        .setup-label { display: block; margin-bottom: 8px; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #7799cc; }
+        .setup-input {
+            width: 100%; padding: 10px; background: rgba(255,255,255,0.05);
+            border: 1px solid #335577; color: #cceeff; font-family: inherit; box-sizing: border-box;
+            border-radius: 6px;
+        }
+        .file-btn {
+            border: 1px solid rgba(100, 180, 255, 0.5); color: #88bbff; background: transparent;
+            padding: 12px; width: 100%; cursor: pointer; transition: 0.3s;
+            text-transform: uppercase; font-size: 11px; letter-spacing: 2px; border-radius: 6px;
+        }
+        .file-btn:hover { background: rgba(100, 180, 255, 0.1); }
+        .file-btn.selected { background: rgba(100, 180, 255, 0.7); color: #000; }
+        .action-btn {
+            background: linear-gradient(135deg, #4488cc, #2266aa); color: #fff; border: none; padding: 14px 40px;
+            font-size: 15px; letter-spacing: 4px; text-transform: uppercase;
+            cursor: pointer; margin-top: 20px; border-radius: 8px;
+            box-shadow: 0 0 30px rgba(68, 136, 204, 0.3);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .action-btn:hover { box-shadow: 0 0 50px rgba(68, 136, 204, 0.6); }
+        .action-btn:active { transform: scale(0.95); }
+        #init-btn { display: none; margin-top: 30px; }
+
+        .spinner { width: 40px; height: 40px; border: 2px solid rgba(100, 180, 255, 0.2); border-top: 2px solid #4488cc; border-radius: 50%; animation: spin 1s infinite linear; margin-bottom: 20px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .loader-text { font-size: 12px; letter-spacing: 3px; text-transform: uppercase; color: #7799cc; text-align: center; line-height: 1.5; }
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+                "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/+esm"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <!-- Setup Screen -->
+    <div id="system-loader" class="fullscreen-overlay" style="z-index: 200;">
+        <div class="spinner" id="sys-spinner"></div>
+        <div class="loader-text" id="sys-status">Loading Ocean Horizon...</div>
+        <button id="init-btn" class="action-btn" onclick="requestPermissionAndNext()">Initialize & Allow Camera</button>
+    </div>
+
+    <div id="setup-screen" class="fullscreen-overlay" style="z-index: 150; display: none;">
+        <div class="setup-container">
+            <h2 style="font-family: 'Georgia'; margin-bottom: 30px; font-weight: 400; color: #cceeff;">Ocean Horizon</h2>
+            <div class="setup-group">
+                <label class="setup-label">Title / Greeting</label>
+                <input type="text" id="greeting-input" class="setup-input" placeholder="Ocean Horizon" value="Ocean Horizon" maxlength="25">
+            </div>
+            <div class="setup-group">
+                <label class="setup-label">Add Photos (Optional)</label>
+                <div class="file-input-wrapper">
+                    <button class="file-btn" id="photo-btn" onclick="document.getElementById('photo-input').click()">Select Images</button>
+                    <input type="file" id="photo-input" multiple accept="image/*" style="display: none;" onchange="handleSetupFiles(this, 'photo-btn')">
+                </div>
+            </div>
+            <div class="setup-group">
+                <label class="setup-label">Background Music (Optional)</label>
+                <div class="file-input-wrapper">
+                    <button class="file-btn" id="music-btn" onclick="document.getElementById('music-input').click()">Select Audio</button>
+                    <input type="file" id="music-input" accept="audio/*" style="display: none;" onchange="handleSetupFiles(this, 'music-btn')">
+                </div>
+            </div>
+            <button class="action-btn" onclick="finishSetupAndReveal()">Set Sail</button>
+        </div>
+    </div>
+
+    <div id="canvas-container"></div>
+    <canvas id="fireworks-canvas"></canvas>
+
+    <div id="ui-layer">
+        <h1 id="main-title">Ocean Horizon</h1>
+        <div class="time-indicator" id="time-label">Dawn</div>
+    </div>
+
+    <div id="webcam-wrapper" style="position:absolute; bottom:20px; right:20px; width:100px; height:75px; opacity:0; pointer-events:none; z-index:50; border:1px solid rgba(255,255,255,0.2); border-radius:6px; overflow:hidden;">
+        <video id="webcam" autoplay playsinline style="display:none;"></video>
+        <canvas id="webcam-preview"></canvas>
+    </div>
+
+    <!-- ==================== GLOBAL SETUP LOGIC ==================== -->
+    <script>
+        let userPhotos = [];
+        let userAudio = null;
+        let isCameraReady = false;
+        let globalStream = null;
+
+        window.onload = () => {
+            if (window.startThreeEngine) window.startThreeEngine();
+            const status = document.getElementById('sys-status');
+            const btn = document.getElementById('init-btn');
+            document.getElementById('sys-spinner').style.display = 'none';
+            status.innerHTML = "Welcome to Ocean Horizon.<br>Please enable camera for gesture control<br>or continue with mouse.";
+            btn.style.display = 'block';
+        };
+
+        async function requestPermissionAndNext() {
+            const status = document.getElementById('sys-status');
+            const btn = document.getElementById('init-btn');
+            const spinner = document.getElementById('sys-spinner');
+            btn.style.display = 'none'; spinner.style.display = 'block';
+            status.innerText = "Requesting Camera Access...";
+            try {
+                globalStream = await navigator.mediaDevices.getUserMedia({ video: true });
+                isCameraReady = true;
+                status.innerText = "Camera Ready!";
+                if(window.initMediaPipeModule) window.initMediaPipeModule(globalStream);
+            } catch (e) {
+                console.warn("Camera denied:", e);
+                isCameraReady = false;
+                status.innerText = "Camera Skipped. Mouse Control Enabled.";
+            }
+            setTimeout(() => {
+                document.getElementById('system-loader').style.display = 'none';
+                document.getElementById('setup-screen').style.display = 'flex';
+            }, 800);
+        }
+
+        function handleSetupFiles(input, btnId) {
+            const btn = document.getElementById(btnId);
+            if(input.files && input.files.length > 0) {
+                btn.classList.add('selected');
+                btn.innerText = `${input.files.length} File(s) Selected`;
+                if(btnId === 'photo-btn') {
+                    userPhotos = [];
+                    Array.from(input.files).forEach(file => {
+                        const reader = new FileReader();
+                        reader.onload = (e) => {
+                            const img = new Image();
+                            img.src = e.target.result;
+                            img.onload = () => { userPhotos.push({ src: e.target.result, aspect: img.width / img.height }); };
+                        };
+                        reader.readAsDataURL(file);
+                    });
+                } else if (btnId === 'music-btn') {
+                    userAudio = input.files[0];
+                }
+            }
+        }
+
+        function finishSetupAndReveal() {
+            const greeting = document.getElementById('greeting-input').value.trim() || "Ocean Horizon";
+            document.getElementById('main-title').innerText = greeting;
+            if (userPhotos.length > 0 && window.addPhotosToRunningScene) {
+                window.addPhotosToRunningScene(userPhotos);
+            }
+            if(userAudio) {
+                const audioUrl = URL.createObjectURL(userAudio);
+                const audio = new Audio(audioUrl);
+                audio.loop = true; audio.volume = 0.4;
+                audio.play().catch(e => console.log("Audio play failed:", e));
+            }
+            const setupScreen = document.getElementById('setup-screen');
+            setupScreen.style.opacity = 0;
+            setTimeout(() => {
+                setupScreen.style.display = 'none';
+                if(window.activateInteraction) window.activateInteraction();
+                if(isCameraReady) document.getElementById('webcam-wrapper').style.opacity = 0.5;
+            }, 800);
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if(e.key.toLowerCase() === 'h') {
+                document.querySelector('#ui-layer').classList.toggle('ui-hidden');
+            }
+            if(e.key.toLowerCase() === 'r') location.reload();
+        });
+    </script>
+
+    <!-- ==================== 3D ENGINE + FIREWORKS ==================== -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+        import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+
+        // ==================== FIREWORKS (2D Canvas) ====================
+        const fwCanvas = document.getElementById('fireworks-canvas');
+        const fwCtx = fwCanvas.getContext('2d');
+        let fwWidth, fwHeight, fwScale;
+        let fwParticles = [];
+        let smokes = [];
+
+        const glowCanvas = document.createElement('canvas'); glowCanvas.width = 32; glowCanvas.height = 32;
+        const gCtx = glowCanvas.getContext('2d');
+        const gradG = gCtx.createRadialGradient(16,16,0,16,16,16);
+        gradG.addColorStop(0,'rgba(255,255,255,1)'); gradG.addColorStop(0.4,'rgba(255,255,255,0.2)'); gradG.addColorStop(1,'rgba(255,255,255,0)');
+        gCtx.fillStyle=gradG; gCtx.fillRect(0,0,32,32);
+
+        const smokeCanvas = document.createElement('canvas'); smokeCanvas.width=128; smokeCanvas.height=128;
+        const smCtx = smokeCanvas.getContext('2d');
+        const smGrad = smCtx.createRadialGradient(64,64,0,64,64,64);
+        smGrad.addColorStop(0,'rgba(160,180,200,0.8)'); smGrad.addColorStop(0.3,'rgba(120,140,180,0.3)'); smGrad.addColorStop(1,'rgba(60,80,120,0)');
+        smCtx.fillStyle=smGrad; smCtx.fillRect(0,0,128,128);
+
+        const random = (min,max) => Math.random()*(max-min)+min;
+        const SPEED_MOD = 0.7;
+
+        class Smoke {
+            constructor(x,y) { this.x=x; this.y=y; this.vx=random(-0.25,0.25)*fwScale*SPEED_MOD; this.vy=random(-0.15,0.15)*fwScale*SPEED_MOD; this.size=random(20,45)*fwScale; this.growth=random(0.15,0.3)*fwScale*SPEED_MOD; this.life=random(60,100)/SPEED_MOD; this.maxLife=this.life; this.alphaStart=random(0.15,0.3); }
+            update() { this.x+=this.vx; this.y+=this.vy; this.size+=this.growth; this.life--; return this.life>0; }
+            draw() { const p=this.life/this.maxLife; const a=this.alphaStart*Math.pow(p,2); if(a>0.005){ fwCtx.save(); fwCtx.globalCompositeOperation='source-over'; fwCtx.globalAlpha=a; const s=this.size*2; fwCtx.drawImage(smokeCanvas,this.x-s/2,this.y-s/2,s,s); fwCtx.restore(); } }
+        }
+
+        class Spark {
+            constructor(x,y,vx,vy,isGlitter=false) {
+                this.x=x; this.y=y; this.isGlitter=isGlitter;
+                if(isGlitter){ this.vx=(vx*0.1+random(-0.5,0.5)*fwScale)*SPEED_MOD; this.vy=(vy*0.1+random(-0.5,0.5)*fwScale)*SPEED_MOD; this.friction=0.92; this.gravity=0.015*fwScale*SPEED_MOD; this.life=random(60,100)/SPEED_MOD; this.size=random(1,2.5)*fwScale; this.flickerSpeed=random(0.3,0.6)*SPEED_MOD; }
+                else { this.vx=(vx*0.3+random(-1.5,1.5)*fwScale)*SPEED_MOD; this.vy=(vy*0.3+random(-1.5,1.5)*fwScale)*SPEED_MOD; this.friction=0.96; this.gravity=0.06*fwScale*SPEED_MOD; this.life=random(40,80)/SPEED_MOD; this.size=random(1,3)*fwScale; this.flickerSpeed=random(0.1,0.3)*SPEED_MOD; }
+                this.maxLife=this.life; this.flickerOffset=random(0,100);
+            }
+            update() { this.vx*=this.friction; this.vy*=this.friction; this.vy+=this.gravity; this.x+=this.vx; this.y+=this.vy; this.life-=1; return this.life>0; }
+            draw() {
+                const flicker=Math.abs(Math.sin(this.life*this.flickerSpeed+this.flickerOffset));
+                const baseAlpha=this.life/this.maxLife;
+                let a,r,g,b;
+                if(this.isGlitter){ a=baseAlpha*(0.3+flicker*0.7); r=255;g=255;b=255; }
+                else { a=baseAlpha*(0.3+flicker*0.7); r=255;g=220;b=150; if(this.life<20){g=150;b=50;} }
+                fwCtx.fillStyle=`rgba(${r},${g},${b},${a})`;
+                fwCtx.beginPath(); fwCtx.arc(this.x,this.y,this.size,0,Math.PI*2); fwCtx.fill();
+            }
+        }
+
+        class Shell {
+            constructor(x,y,targetX,targetY,type) {
+                this.x=x; this.y=y; this.targetY=targetY; this.type=type;
+                const g=0.15*fwScale*SPEED_MOD; const dy=y-targetY;
+                const vy=Math.sqrt(2*g*dy); const t=vy/g; const dx=targetX-x;
+                this.vx=dx/t; this.vy=-vy; this.gravity=g; this.isDead=false;
+            }
+            update() { this.vy+=this.gravity; this.x+=this.vx; this.y+=this.vy; if(Math.random()>0.7) smokes.push(new Smoke(this.x,this.y)); if(this.vy>=0){ this.isDead=true; explode(this.x,this.y); for(let i=0;i<6;i++) smokes.push(new Smoke(this.x+random(-10,10),this.y+random(-10,10))); } return !this.isDead; }
+            draw() { const s=6*fwScale; fwCtx.drawImage(glowCanvas,this.x-s,this.y-s,s*2,s*2); fwCtx.beginPath(); fwCtx.moveTo(this.x,this.y); fwCtx.lineTo(this.x-this.vx*2.5,this.y-this.vy*2.5); fwCtx.lineCap='round'; fwCtx.strokeStyle='rgba(200,220,255,0.3)'; fwCtx.lineWidth=8*fwScale; fwCtx.stroke(); fwCtx.beginPath(); fwCtx.moveTo(this.x,this.y); fwCtx.lineTo(this.x-this.vx*2.5,this.y-this.vy*2.5); fwCtx.strokeStyle='rgba(255,255,255,0.95)'; fwCtx.lineWidth=3*fwScale; fwCtx.stroke(); }
+        }
+
+        function explode(x,y) {
+            const count=60;
+            for(let i=0;i<count;i++) {
+                const angle=random(0,Math.PI*2);
+                const speed=random(5,20)*fwScale;
+                fwParticles.push(new Spark(x,y,Math.cos(angle)*speed,Math.sin(angle)*speed,Math.random()>0.5));
+            }
+        }
+
+        function triggerFireworks() {
+            const cx=fwWidth/2;
+            const baseY=fwHeight*0.2;
+            const spreadW=fwWidth*0.5;
+            const startX=cx-spreadW/2;
+            const stepX=spreadW/4;
+            for(let i=0;i<5;i++) {
+                const tx=startX+stepX*i;
+                const ty=baseY+random(-40,40)*fwScale;
+                setTimeout(()=>{ fwParticles.push(new Shell(cx,fwHeight,tx,ty,'willow')); }, i*200);
+            }
+            setTimeout(()=>{
+                for(let i=0;i<4;i++) {
+                    const x=(i<2)?(fwWidth*0.2+i*40*fwScale):(fwWidth*0.8-(i-2)*40*fwScale);
+                    const tx=x+(i<2?60:-60)*fwScale;
+                    setTimeout(()=>{ fwParticles.push(new Shell(x,fwHeight,tx,fwHeight*0.5,'comet')); }, i*150);
+                }
+            },1200);
+        }
+
+        function resizeFireworks() {
+            fwWidth=fwCanvas.width=window.innerWidth;
+            fwHeight=fwCanvas.height=window.innerHeight;
+            fwScale=Math.min(fwWidth,fwHeight)/900;
+        }
+
+        // ==================== 3D OCEAN ENGINE ====================
+        const CONFIG = {
+            particles: { count: 2000, waveSpread: 18, waveDepth: 6 },
+            sunSize: 3.5,
+            camera: { z: 45 }
+        };
+
+        const STATE = {
+            mode: 'WAVE',        // WAVE | SCATTER | FOCUS
+            focusTarget: null,
+            hand: { detected: false, x: 0, y: 0 },
+            rotation: { x: 0, y: 0 },
+            photoIndex: -1,
+            sunHeight: 0.7,      // 0=night, 0.3=dawn, 0.7=day, 1=noon
+            targetSunHeight: 0.7,
+            interactionEnabled: false,
+            timeOfDay: 'day',    // night | dawn | day | dusk
+            lastFireworkTime: 0
+        };
+
+        let scene, camera, renderer, composer, mainGroup, sunMesh, sunGlowMesh;
+        let clock = new THREE.Clock();
+        let particleSystem = [];
+        let biolumPoints, starPoints;
+        let handLandmarker, video, webcamCanvas, webcamCtx;
+        let raycaster = new THREE.Raycaster();
+        let mouse = new THREE.Vector2();
+        let oceanSurface;
+
+        // ==================== COLOR SYSTEM ====================
+        // Sky colors for different times of day
+        const skyColors = {
+            night: new THREE.Color('#0a0a2e'),
+            dawn: new THREE.Color('#2d1b3d'),
+            day: new THREE.Color('#4a90d9'),
+            dusk: new THREE.Color('#8b3a4a'),
+        };
+
+        const oceanColors = {
+            night: new THREE.Color('#0a1a3e'),
+            dawn: new THREE.Color('#1a4060'),
+            day: new THREE.Color('#1a6090'),
+            dusk: new THREE.Color('#2a4060'),
+        };
+
+        const fogColors = {
+            night: new THREE.Color('#0a0a2e'),
+            dawn: new THREE.Color('#3d2b4d'),
+            day: new THREE.Color('#6aadd9'),
+            dusk: new THREE.Color('#6b4a5a'),
+        };
+
+        function getBlendedColor(colorMap, t) {
+            // t: sunHeight normalized 0-1
+            // 0-0.25 night, 0.25-0.4 dawn, 0.4-0.7 day, 0.7-0.85 dusk, 0.85-1 night
+            let c1, c2, blend;
+            if (t < 0.2) { c1 = colorMap.night; c2 = colorMap.dawn; blend = t / 0.2; }
+            else if (t < 0.35) { c1 = colorMap.dawn; c2 = colorMap.day; blend = (t - 0.2) / 0.15; }
+            else if (t < 0.7) { c1 = colorMap.day; c2 = colorMap.day; blend = 0; }
+            else if (t < 0.85) { c1 = colorMap.day; c2 = colorMap.dusk; blend = (t - 0.7) / 0.15; }
+            else { c1 = colorMap.dusk; c2 = colorMap.night; blend = (t - 0.85) / 0.15; }
+
+            blend = Math.max(0, Math.min(1, blend));
+            return new THREE.Color().copy(c1).lerp(c2, blend);
+        }
+
+        function getTimeOfDay(sunHeight) {
+            if (sunHeight < 0.15) return 'night';
+            if (sunHeight < 0.35) return 'dawn';
+            if (sunHeight < 0.75) return 'day';
+            if (sunHeight < 0.9) return 'dusk';
+            return 'night';
+        }
+
+        // ==================== STARTUP ====================
+        window.startThreeEngine = function() {
+            initThree();
+            createOceanScene();
+            resizeFireworks();
+            setupInteraction();
+            animate();
+        };
+
+        window.addPhotosToRunningScene = function(photos) {
+            photos.forEach(p => addPhotoParticle(p.src, p.aspect));
+        };
+
+        window.activateInteraction = function() {
+            setTimeout(() => { STATE.interactionEnabled = true; }, 1000);
+        };
+
+        window.initMediaPipeModule = async function(existingStream) {
+            video = document.getElementById('webcam');
+            webcamCanvas = document.getElementById('webcam-preview');
+            webcamCtx = webcamCanvas.getContext('2d');
+            webcamCanvas.width = 160; webcamCanvas.height = 120;
+            const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm");
+            handLandmarker = await HandLandmarker.createFromOptions(vision, {
+                baseOptions: { modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`, delegate: "GPU" },
+                runningMode: "VIDEO", numHands: 1
+            });
+            video.srcObject = existingStream;
+            video.addEventListener("loadeddata", predictWebcam);
+        };
+
+        // ==================== THREE.JS SETUP ====================
+        function initThree() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color('#0a0a2e');
+            scene.fog = new THREE.FogExp2('#0a0a2e', 0.008);
+
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 5, CONFIG.camera.z);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.toneMapping = THREE.ReinhardToneMapping;
+            renderer.toneMappingExposure = 2.0;
+            container.appendChild(renderer.domElement);
+
+            mainGroup = new THREE.Group();
+            scene.add(mainGroup);
+
+            // Ambient light
+            const ambient = new THREE.AmbientLight(0xffffff, 0.4);
+            scene.add(ambient);
+
+            // Directional sun light
+            const sunLight = new THREE.DirectionalLight(0xffffff, 2.5);
+            sunLight.position.set(0, 30, 10);
+            scene.add(sunLight);
+
+            // Hemisphere (sky/ground)
+            const hemiLight = new THREE.HemisphereLight(0x4488cc, 0x002244, 0.6);
+            scene.add(hemiLight);
+
+            // Post-processing
+            const renderScene = new RenderPass(scene, camera);
+            const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.threshold = 0.6; bloomPass.strength = 0.5; bloomPass.radius = 0.5;
+            composer = new EffectComposer(renderer);
+            composer.addPass(renderScene);
+            composer.addPass(bloomPass);
+        }
+
+        // ==================== OCEAN SCENE CREATION ====================
+        function createOceanScene() {
+            const pmremGenerator = new THREE.PMREMGenerator(renderer);
+            scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+
+            // Ocean surface plane
+            const oceanGeo = new THREE.PlaneGeometry(80, 80, 64, 64);
+            const oceanMat = new THREE.MeshStandardMaterial({
+                color: '#1a6090',
+                metalness: 0.3,
+                roughness: 0.4,
+                transparent: true,
+                opacity: 0.85,
+            });
+            oceanSurface = new THREE.Mesh(oceanGeo, oceanMat);
+            oceanSurface.rotation.x = -Math.PI / 2;
+            oceanSurface.position.y = -8;
+            scene.add(oceanSurface);
+
+            // Create sun
+            createSun();
+
+            // Create ocean particles
+            createOceanParticles();
+
+            // Create bioluminescence particles (invisible at day)
+            createBioluminescence();
+
+            // Create stars (invisible at day)
+            createStars();
+
+            // Create distant islands/horizon
+            createHorizon();
+        }
+
+        function createSun() {
+            // Sun body
+            const sunGeo = new THREE.SphereGeometry(CONFIG.sunSize, 64, 64);
+            const sunMat = new THREE.MeshBasicMaterial({ color: '#ffdd88' });
+            sunMesh = new THREE.Mesh(sunGeo, sunMat);
+            sunMesh.position.set(0, 15, -20);
+            scene.add(sunMesh);
+
+            // Sun glow (larger transparent sphere)
+            const glowGeo = new THREE.SphereGeometry(CONFIG.sunSize * 2.5, 32, 32);
+            const glowMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    uColor: { value: new THREE.Color('#ffaa44') },
+                    uTime: { value: 0 }
+                },
+                vertexShader: `
+                    varying vec3 vNormal; varying vec3 vPosition;
+                    void main() {
+                        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+                        vPosition = worldPos.xyz;
+                        vNormal = normalize(mat3(modelMatrix) * normal);
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    varying vec3 vNormal; varying vec3 vPosition;
+                    uniform vec3 uColor; uniform float uTime;
+                    void main() {
+                        vec3 viewDir = normalize(cameraPosition - vPosition);
+                        float fresnel = 1.0 - abs(dot(viewDir, vNormal));
+                        fresnel = pow(fresnel, 3.0);
+                        float alpha = fresnel * 0.6;
+                        gl_FragColor = vec4(uColor, alpha);
+                    }
+                `,
+                transparent: true,
+                depthWrite: false,
+            });
+            sunGlowMesh = new THREE.Mesh(glowGeo, glowMat);
+            sunMesh.add(sunGlowMesh);
+
+            // Small light at sun position
+            const sunPointLight = new THREE.PointLight('#ffdd88', 50, 60);
+            sunMesh.add(sunPointLight);
+        }
+
+        function createOceanParticles() {
+            const dropletGeo = new THREE.SphereGeometry(0.2, 8, 8);
+            const foamGeo = new THREE.SphereGeometry(0.08, 4, 4);
+            const shellGeo = new THREE.ConeGeometry(0.15, 0.3, 6);
+            const pearlGeo = new THREE.SphereGeometry(0.18, 12, 12);
+
+            const waterMat = new THREE.MeshStandardMaterial({
+                color: '#4499cc', metalness: 0.3, roughness: 0.2,
+                emissive: '#113355', emissiveIntensity: 0.3
+            });
+            const foamMat = new THREE.MeshStandardMaterial({
+                color: '#ffffff', metalness: 0.1, roughness: 0.5,
+                emissive: '#ffffff', emissiveIntensity: 0.5
+            });
+            const goldMat = new THREE.MeshStandardMaterial({
+                color: '#ffcc88', metalness: 0.8, roughness: 0.15,
+                emissive: '#553300', emissiveIntensity: 0.3
+            });
+            const pearlMat = new THREE.MeshStandardMaterial({
+                color: '#ffe8d0', metalness: 0.5, roughness: 0.1,
+                emissive: '#331100', emissiveIntensity: 0.2
+            });
+
+            for (let i = 0; i < CONFIG.particles.count; i++) {
+                const rand = Math.random();
+                let mesh, type;
+                if (rand < 0.50) { mesh = new THREE.Mesh(dropletGeo, waterMat); type = 'WATER'; }
+                else if (rand < 0.75) { mesh = new THREE.Mesh(foamGeo, foamMat); type = 'FOAM'; }
+                else if (rand < 0.92) { mesh = new THREE.Mesh(shellGeo, goldMat); type = 'SHELL'; }
+                else { mesh = new THREE.Mesh(pearlGeo, pearlMat); type = 'PEARL'; }
+
+                const s = 0.5 + Math.random() * 1.2;
+                mesh.scale.set(s, s, s);
+                mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+                mainGroup.add(mesh);
+                particleSystem.push(new OceanParticle(mesh, type));
+            }
+        }
+
+        function createBioluminescence() {
+            const count = 500;
+            const geo = new THREE.BufferGeometry();
+            const positions = [];
+            for (let i = 0; i < count; i++) {
+                positions.push(
+                    (Math.random() - 0.5) * 40,
+                    -6 + Math.random() * 2,
+                    (Math.random() - 0.5) * 40
+                );
+            }
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            const mat = new THREE.PointsMaterial({
+                size: 0.15,
+                color: '#44ffaa',
+                transparent: true,
+                opacity: 0,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+            });
+            biolumPoints = new THREE.Points(geo, mat);
+            scene.add(biolumPoints);
+        }
+
+        function createStars() {
+            const count = 800;
+            const geo = new THREE.BufferGeometry();
+            const positions = [];
+            for (let i = 0; i < count; i++) {
+                // Stars in upper hemisphere
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.random() * Math.PI * 0.6;
+                const r = 35 + Math.random() * 15;
+                positions.push(
+                    r * Math.sin(phi) * Math.cos(theta),
+                    r * Math.cos(phi) + 5,
+                    r * Math.sin(phi) * Math.sin(theta)
+                );
+            }
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            const mat = new THREE.PointsMaterial({
+                size: 0.2,
+                color: '#ffffff',
+                transparent: true,
+                opacity: 0,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+            });
+            starPoints = new THREE.Points(geo, mat);
+            scene.add(starPoints);
+        }
+
+        function createHorizon() {
+            // Distant island silhouette
+            const islandGroup = new THREE.Group();
+            const islandGeo = new THREE.ConeGeometry(8, 3, 16);
+            const islandMat = new THREE.MeshStandardMaterial({ color: '#1a3040', roughness: 0.9 });
+            const island1 = new THREE.Mesh(islandGeo, islandMat);
+            island1.position.set(-15, -6, -25);
+            islandGroup.add(island1);
+
+            const island2 = new THREE.Mesh(new THREE.ConeGeometry(5, 2, 12), islandMat);
+            island2.position.set(12, -7, -28);
+            islandGroup.add(island2);
+
+            const island3 = new THREE.Mesh(new THREE.ConeGeometry(3, 1.5, 8), islandMat);
+            island3.position.set(20, -7.5, -22);
+            islandGroup.add(island3);
+
+            scene.add(islandGroup);
+        }
+
+        function addPhotoParticle(src, aspect) {
+            const tex = new THREE.TextureLoader().load(src);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            const baseH = 1.2; const baseW = baseH * aspect;
+            const frameGeo = new THREE.BoxGeometry(baseW + 0.2, baseH + 0.2, 0.05);
+            const frameMat = new THREE.MeshStandardMaterial({ color: '#ffcc88', metalness: 0.8, roughness: 0.2 });
+            const frame = new THREE.Mesh(frameGeo, frameMat);
+            const photoGeo = new THREE.PlaneGeometry(baseW, baseH);
+            const photo = new THREE.Mesh(photoGeo, new THREE.MeshBasicMaterial({ map: tex }));
+            photo.position.z = 0.03;
+            const group = new THREE.Group();
+            group.add(frame); group.add(photo);
+            group.rotation.set(Math.random()*6, Math.random()*6, Math.random()*6);
+            mainGroup.add(group);
+            particleSystem.push(new OceanParticle(group, 'PHOTO'));
+        }
+
+        // ==================== OCEAN PARTICLE CLASS ====================
+        class OceanParticle {
+            constructor(mesh, type) {
+                this.mesh = mesh;
+                this.type = type;
+                this.baseScale = mesh.scale.x;
+                this.posWave = new THREE.Vector3();
+                this.posScatter = new THREE.Vector3();
+                this.spinSpeed = new THREE.Vector3(
+                    (Math.random()-0.5)*3,
+                    (Math.random()-0.5)*3,
+                    (Math.random()-0.5)*3
+                );
+                this.waveOffset = Math.random() * Math.PI * 2;
+                this.calculatePositions();
+            }
+
+            calculatePositions() {
+                // WAVE position: undulating ocean surface
+                const spreadX = CONFIG.particles.waveSpread;
+                const spreadZ = CONFIG.particles.waveSpread;
+                const x = (Math.random() - 0.5) * spreadX * 2;
+                const z = (Math.random() - 0.5) * spreadZ * 2;
+                const dist = Math.sqrt(x*x + z*z);
+                const waveY = Math.sin(dist * 0.8 + this.waveOffset) * 1.5
+                            + Math.sin(x * 1.5) * 0.8
+                            + Math.cos(z * 1.3) * 0.6
+                            - 3;
+                this.posWave.set(x, waveY, z);
+
+                // SCATTER: flying sea spray in 3D
+                const rScatter = 8 + Math.random() * 18;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                this.posScatter.set(
+                    rScatter * Math.sin(phi) * Math.cos(theta),
+                    rScatter * Math.sin(phi) * Math.sin(theta) + 2,
+                    rScatter * Math.cos(phi)
+                );
+            }
+
+            update(dt, mode, focusTargetMesh, sunHeight) {
+                let target = this.posWave;
+                let s = this.baseScale;
+
+                if (mode === 'SCATTER') {
+                    target = this.posScatter;
+                    this.mesh.rotation.x += this.spinSpeed.x * dt;
+                    this.mesh.rotation.y += this.spinSpeed.y * dt;
+                    this.mesh.rotation.z += this.spinSpeed.z * dt;
+                    if (this.type === 'PHOTO') {
+                        s = this.baseScale * 3.0;
+                        this.mesh.rotation.x *= 0.9; this.mesh.rotation.y *= 0.9;
+                    } else {
+                        s = this.baseScale * 1.8;
+                    }
+                } else if (mode === 'FOCUS') {
+                    if (this.mesh === focusTargetMesh) {
+                        const desiredWorldPos = new THREE.Vector3(0, 3, 30);
+                        const invMatrix = new THREE.Matrix4().copy(mainGroup.matrixWorld).invert();
+                        target = desiredWorldPos.applyMatrix4(invMatrix);
+                        this.mesh.lookAt(camera.position);
+                        s = 4.5;
+                    } else {
+                        target = this.posScatter;
+                        s = (this.type === 'PHOTO') ? this.baseScale * 2.0 : this.baseScale * 0.8;
+                    }
+                } else {
+                    // WAVE mode: gentle bobbing
+                    this.mesh.rotation.x = THREE.MathUtils.lerp(this.mesh.rotation.x, 0, dt);
+                    this.mesh.rotation.z = THREE.MathUtils.lerp(this.mesh.rotation.z, 0, dt);
+                    // Subtle color shift based on sun height
+                    if (this.type === 'WATER') {
+                        s = this.baseScale * (0.8 + 0.2 * sunHeight);
+                    }
+                }
+
+                const lerpSpeed = (mode === 'FOCUS') ? 3.0 : 2.0;
+                this.mesh.position.lerp(target, lerpSpeed * dt);
+                this.mesh.scale.lerp(new THREE.Vector3(s, s, s), 4 * dt);
+            }
+        }
+
+        // ==================== STATE MANAGEMENT ====================
+        function changeState(newState) {
+            if (STATE.mode === newState) return;
+            STATE.mode = newState;
+            STATE.focusTarget = null;
+        }
+
+        // ==================== INTERACTION ====================
+        function setupInteraction() {
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                composer.setSize(window.innerWidth, window.innerHeight);
+                resizeFireworks();
+            });
+
+            const onClick = (event) => {
+                if (!STATE.interactionEnabled) return;
+                mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObjects(mainGroup.children, true);
+
+                if (STATE.mode === 'WAVE') {
+                    changeState('SCATTER');
+                } else if (STATE.mode === 'SCATTER') {
+                    let hitPhoto = false;
+                    for (let hit of intersects) {
+                        let obj = hit.object;
+                        while(obj.parent && obj.parent !== mainGroup) obj = obj.parent;
+                        const p = particleSystem.find(px => px.mesh === obj);
+                        if (p && p.type === 'PHOTO') {
+                            STATE.mode = 'FOCUS';
+                            STATE.focusTarget = p.mesh;
+                            const photos = particleSystem.filter(pt => pt.type === 'PHOTO');
+                            STATE.photoIndex = photos.indexOf(p);
+                            hitPhoto = true;
+                            break;
+                        }
+                    }
+                    if (!hitPhoto) changeState('WAVE');
+                } else if (STATE.mode === 'FOCUS') {
+                    changeState('SCATTER');
+                }
+            };
+            window.addEventListener('mousedown', onClick);
+            window.addEventListener('touchstart', (e) => {
+                const touch = e.touches[0];
+                // For sun control, use touch Y position
+                const normalizedY = 1 - (touch.clientY / window.innerHeight);
+                STATE.targetSunHeight = Math.max(0.05, Math.min(1.0, normalizedY));
+                e.clientX = touch.clientX; e.clientY = touch.clientY;
+                onClick(e);
+            }, {passive: false});
+        }
+
+        // ==================== GESTURE CONTROL ====================
+        let lastVideoTime = -1;
+        async function predictWebcam() {
+            if (video.currentTime !== lastVideoTime) {
+                lastVideoTime = video.currentTime;
+                if (handLandmarker) {
+                    const result = handLandmarker.detectForVideo(video, performance.now());
+                    if (result.landmarks.length > 0 && STATE.interactionEnabled) {
+                        STATE.hand.detected = true;
+                        const lm = result.landmarks[0];
+                        const wrist = lm[0];
+                        const tips = [lm[8], lm[12], lm[16], lm[20]];
+                        let avgDist = 0;
+                        tips.forEach(t => avgDist += Math.hypot(t.x - wrist.x, t.y - wrist.y));
+                        avgDist /= 4;
+                        const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+
+                        // Hand Y position -> sun height (inverted: hand up = sun high)
+                        const handY = lm[9].y; // 0=top, 1=bottom
+                        STATE.targetSunHeight = Math.max(0.02, Math.min(1.0, 1.0 - handY));
+
+                        // Gesture recognition
+                        if (STATE.mode === 'FOCUS') {
+                            if (pinchDist > 0.08) changeState('SCATTER');
+                        } else {
+                            if (pinchDist < 0.05) {
+                                // Pinch: at night -> fireworks; otherwise -> photo focus
+                                if (STATE.timeOfDay === 'night') {
+                                    const now = performance.now();
+                                    if (now - STATE.lastFireworkTime > 2000) {
+                                        triggerFireworks();
+                                        STATE.lastFireworkTime = now;
+                                    }
+                                } else {
+                                    const photos = particleSystem.filter(p => p.type === 'PHOTO');
+                                    if (photos.length > 0) {
+                                        STATE.mode = 'FOCUS';
+                                        STATE.photoIndex = (STATE.photoIndex + 1) % photos.length;
+                                        STATE.focusTarget = photos[STATE.photoIndex].mesh;
+                                    }
+                                }
+                            } else if (avgDist < 0.25) {
+                                changeState('WAVE'); // Fist -> gather
+                            } else if (avgDist > 0.4) {
+                                changeState('SCATTER'); // Open palm -> scatter
+                            }
+                        }
+
+                        STATE.hand.x = (lm[9].x - 0.5) * 2;
+                        STATE.hand.y = (lm[9].y - 0.5) * 2;
+                    } else {
+                        STATE.hand.detected = false;
+                    }
+                }
+            }
+            requestAnimationFrame(predictWebcam);
+        }
+
+        // ==================== ANIMATION LOOP ====================
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.1);
+            const elapsed = clock.elapsedTime;
+
+            // Smooth sun transition
+            STATE.sunHeight += (STATE.targetSunHeight - STATE.sunHeight) * 1.5 * dt;
+            STATE.timeOfDay = getTimeOfDay(STATE.sunHeight);
+
+            // Update sun position
+            const sunY = -5 + STATE.sunHeight * 35; // -5 to 30
+            const sunX = (STATE.sunHeight - 0.5) * 20;
+            sunMesh.position.set(sunX, sunY, -20);
+
+            // Sun scale: larger near horizon
+            const horizonDist = Math.abs(STATE.sunHeight - 0.25);
+            const sunScale = 1.0 + Math.max(0, 1 - horizonDist * 3) * 1.5;
+            sunMesh.scale.setScalar(sunScale);
+
+            // Sun color changes
+            const sunColor = new THREE.Color();
+            if (STATE.sunHeight < 0.2) sunColor.set('#ff6622'); // near horizon: orange-red
+            else if (STATE.sunHeight < 0.4) sunColor.set('#ff9933'); // dawn
+            else if (STATE.sunHeight < 0.8) sunColor.set('#ffffcc'); // day: bright
+            else sunColor.set('#ff8844'); // dusk
+            sunMesh.material.color.copy(sunColor);
+            sunGlowMesh.material.uniforms.uColor.value.copy(sunColor);
+
+            // Update scene colors based on time of day
+            const t = STATE.sunHeight;
+            const skyColor = getBlendedColor(skyColors, t);
+            const oceanColor = getBlendedColor(oceanColors, t);
+            const fogColor = getBlendedColor(fogColors, t);
+
+            scene.background = skyColor;
+            scene.fog = new THREE.FogExp2(fogColor, 0.008);
+            oceanSurface.material.color = oceanColor;
+
+            // Ocean wave animation
+            if (oceanSurface) {
+                const posArray = oceanSurface.geometry.attributes.position.array;
+                for (let i = 0; i < posArray.length; i += 3) {
+                    const x = posArray[i];
+                    const y = posArray[i + 2]; // z in world (plane is rotated)
+                    posArray[i + 2] = Math.sin(x * 0.5 + elapsed * 0.8) * 0.4
+                                    + Math.cos(y * 0.4 + elapsed * 0.6) * 0.3
+                                    + Math.sin((x + y) * 0.3 + elapsed * 0.5) * 0.5;
+                }
+                oceanSurface.geometry.attributes.position.needsUpdate = true;
+            }
+
+            // Bioluminescence visibility (night only)
+            const bioOpacity = STATE.sunHeight < 0.2 ? (0.2 - STATE.sunHeight) / 0.2 * 0.6 : 0;
+            biolumPoints.material.opacity = bioOpacity;
+            if (bioOpacity > 0) {
+                const bioPos = biolumPoints.geometry.attributes.position.array;
+                for (let i = 0; i < bioPos.length; i += 3) {
+                    bioPos[i + 1] += (Math.random() - 0.5) * 0.03;
+                    bioPos[i + 1] = Math.max(-7, Math.min(-4, bioPos[i + 1]));
+                }
+                biolumPoints.geometry.attributes.position.needsUpdate = true;
+            }
+
+            // Stars visibility
+            const starOpacity = STATE.sunHeight < 0.25 ? (0.25 - STATE.sunHeight) / 0.25 * 0.9 : 0;
+            starPoints.material.opacity = starOpacity;
+            if (starOpacity > 0 && Math.random() < 0.05) {
+                // Twinkle effect: randomly adjust star sizes
+                starPoints.material.size = 0.15 + Math.random() * 0.3;
+            }
+
+            // Update time label
+            const timeLabels = { night: 'Night', dawn: 'Dawn', day: 'Day', dusk: 'Dusk' };
+            document.getElementById('time-label').innerText = timeLabels[STATE.timeOfDay] || 'Day';
+
+            // Render fireworks (2D canvas)
+            fwCtx.clearRect(0, 0, fwWidth, fwHeight);
+            fwCtx.globalCompositeOperation = 'lighter';
+            let sIdx = smokes.length; while(sIdx--) { if(!smokes[sIdx].update()) smokes.splice(sIdx,1); else smokes[sIdx].draw(); }
+            let pIdx = fwParticles.length; while(pIdx--) { if(!fwParticles[pIdx].update()) fwParticles.splice(pIdx,1); else fwParticles[pIdx].draw(); }
+
+            // Rotation control
+            if (STATE.mode === 'SCATTER' && STATE.hand.detected) {
+                const tx = STATE.hand.y * Math.PI * 0.2;
+                const ty = STATE.hand.x * Math.PI * 0.6;
+                STATE.rotation.x += (tx - STATE.rotation.x) * 3 * dt;
+                STATE.rotation.y += (ty - STATE.rotation.y) * 3 * dt;
+            } else {
+                if (STATE.mode === 'WAVE') STATE.rotation.y += 0.15 * dt;
+                else STATE.rotation.y += 0.08 * dt;
+                STATE.rotation.x *= 0.95;
+            }
+            mainGroup.rotation.x = STATE.rotation.x;
+            mainGroup.rotation.y = STATE.rotation.y;
+
+            // Update all particles
+            particleSystem.forEach(p => p.update(dt, STATE.mode, STATE.focusTarget, STATE.sunHeight));
+
+            // Auto-trigger fireworks at night when scattering
+            if (STATE.timeOfDay === 'night' && STATE.mode === 'SCATTER' && Math.random() < 0.003) {
+                // Random distant fireworks at night
+            }
+
+            composer.render();
+        }
+    </script>
+</body>
+</html>
